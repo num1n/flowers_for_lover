@@ -1,0 +1,592 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Dead Flowers</title>
+<style>
+:root{--bg:#050304;--bone:#e2d8c4;--ash:#a794cc;--r:#d01c36;--gold:#c9a24a;--w:#f0ebe0}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;color:#a39884;
+  background:radial-gradient(ellipse 55% 60% at 50% 48%,#2a1018 0%,#120709 45%,var(--bg) 80%);
+  font-family:"Cormorant Garamond","Palatino Linotype",Palatino,Georgia,serif}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+#view{touch-action:none;user-select:none}
+.fx{position:fixed;inset:0;pointer-events:none;background:radial-gradient(ellipse at center,transparent 55%,rgba(0,0,0,.7) 100%)}
+.screen{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  gap:22px;padding:20px;text-align:center;opacity:0;visibility:hidden;pointer-events:none;transition:opacity 1s ease,visibility 1s}
+.screen.on{opacity:1;visibility:visible;pointer-events:auto}
+h1{margin:0;font-weight:400;font-size:clamp(24px,4vw,40px);letter-spacing:.03em;color:var(--bone)}
+p{margin:0;color:#7d735f;font-size:clamp(15px,1.9vw,19px);letter-spacing:.06em}
+.cross{color:var(--r);font-size:26px;line-height:1}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+#gbox{display:flex;flex-direction:column;align-items:center;gap:22px}
+#cells{display:flex;align-items:center;justify-content:center;gap:clamp(4px,1.5vw,14px)}
+.cell{display:flex;flex-direction:column;align-items:center}
+.tri{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:clamp(18px,3.4vw,24px);line-height:1.2;color:#7a1626;padding:4px 14px;transition:color .15s}
+.tri:hover{color:var(--r)}
+.box,.dot{margin:0;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:clamp(20px,4.6vw,32px);line-height:1.15;color:#6b5d4c;white-space:pre;cursor:pointer}
+.box.cur{color:var(--bone)}
+.dot{cursor:default;color:#6b5d4c}
+.act{color:var(--bone);font-size:clamp(17px,2.1vw,21px);letter-spacing:.1em;padding:10px 18px;opacity:.8;transition:opacity .3s,color .3s}
+.act:hover:not(:disabled){opacity:1;color:#fff}
+.act:disabled{opacity:.25;cursor:default}
+#err{min-height:1.4em;color:var(--r);letter-spacing:.08em}
+.shake{animation:sh .45s}
+@keyframes sh{20%{transform:translateX(-9px)}40%{transform:translateX(8px)}60%{transform:translateX(-5px)}80%{transform:translateX(3px)}}
+#rows{display:flex;flex-direction:column;gap:12px;align-items:stretch}
+.row{display:flex;align-items:center;justify-content:center;gap:clamp(6px,1.6vw,18px);flex-wrap:wrap}
+.tn{width:5.5em;text-align:right;color:var(--bone);font-size:clamp(19px,2.4vw,24px);letter-spacing:.06em}
+.tog{padding:8px 10px;font-size:clamp(16px,2vw,20px);opacity:.5;transition:opacity .25s}
+.tog.sel{opacity:1}
+.c0{color:var(--ash)}.c1{color:#e0243f}.c2{color:var(--w)}
+#back{position:fixed;left:50%;bottom:max(22px,env(safe-area-inset-bottom));transform:translateX(-50%);opacity:0;visibility:hidden;transition:opacity 1.4s,visibility 1.4s}
+#back.on{opacity:1;visibility:visible}
+@media(max-width:560px){.tn{width:100%;text-align:center}}
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div class="fx"></div>
+
+<section id="gate" class="screen">
+  <div id="gbox">
+    <div class="cross">†</div>
+    <h1>Здравствуй, дорогая.</h1>
+    <p>для продолжения введи код</p>
+    <div id="cells"></div>
+    <button id="enter" class="act">† войти †</button>
+    <div id="err"></div>
+  </div>
+</section>
+
+<section id="menu" class="screen">
+  <div class="cross">†</div>
+  <h1>выбери цветы</h1>
+  <p>можно несколько — получится микс</p>
+  <div id="rows"></div>
+  <button id="go" class="act" disabled>† собрать букет †</button>
+</section>
+
+<button id="back" class="act">† назад †</button>
+
+<script>
+(() => {
+'use strict';
+const TAU = Math.PI * 2, NL = 12;
+const FL = ' .:-=+*xoX#%@';
+// materials: 0 stem, 1 leaf, 2-4 flowers (black, blood, white), 5 ribbon, 6-8 accents, 9 dust
+const MATS = [
+  { lo: '#06160e', mid: '#25603f', hi: '#7fb892', rim: 0,   g: 1,    ramp: ' .:;|!|I|H#%@' },
+  { lo: '#05140e', mid: '#1c4c3a', hi: '#6aa88a', rim: .3,  g: 1,    ramp: ' .,:;+=%#W&@$' },
+  { lo: '#0c0814', mid: '#3d2d62', hi: '#c4b2ee', rim: .8, g: .72,  ramp: FL },
+  { lo: '#2a050c', mid: '#9a1228', hi: '#f0405c', rim: .55,  g: 1,    ramp: FL },
+  { lo: '#26242e', mid: '#aeaab8', hi: '#fffaf0', rim: .3,  g: 1,    ramp: FL },
+  { lo: '#030203', mid: '#2c2433', hi: '#a89cb8', rim: .9, g: .85,    ramp: ' .~-=~+*#%&@$' },
+  { lo: '#101018', mid: '#8c8aa0', hi: '#e6e2f0', rim: 0,   g: 1,    ramp: FL },
+  { lo: '#2a1a02', mid: '#b8862a', hi: '#f0d08a', rim: 0,   g: 1,    ramp: FL },
+  { lo: '#2a2000', mid: '#c9a24a', hi: '#fff1c0', rim: 0,   g: 1,    ramp: FL },
+  { lo: '#060508', mid: '#3a3446', hi: '#8a8296', rim: 0,   g: 1,    ramp: " .`',:;*+~oO@" },
+];
+const D = 300, YC = -5;
+const LX = -0.45, LY = 0.62, LZ = 0.64;
+
+// ---------- math ----------
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const mul = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const len3 = (a) => Math.hypot(a[0], a[1], a[2]);
+const norm = (a) => { const l = len3(a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+const lerp3 = (a, b, k) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+function rng(seed) {
+  return () => {
+    seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+let R = rng(1);
+function bez3(p, t) {
+  const u = 1 - t, a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, d = t * t * t;
+  return [a * p[0][0] + b * p[1][0] + c * p[2][0] + d * p[3][0],
+          a * p[0][1] + b * p[1][1] + c * p[2][1] + d * p[3][1],
+          a * p[0][2] + b * p[1][2] + c * p[2][2] + d * p[3][2]];
+}
+
+// ---------- point buffers ----------
+const CAP = 280000;
+const B = {
+  n: 0, X: new Float32Array(CAP), Y: new Float32Array(CAP), Z: new Float32Array(CAP),
+  NX: new Float32Array(CAP), NY: new Float32Array(CAP), NZ: new Float32Array(CAP),
+  SH: new Float32Array(CAP), RV: new Float32Array(CAP),
+  FID: new Int16Array(CAP), MT: new Uint8Array(CAP), HN: new Uint8Array(CAP),
+};
+const EC = 320;
+const E = { n: 0, cx: new Float32Array(EC), cy: new Float32Array(EC), cz: new Float32Array(EC), st: new Float32Array(EC), du: new Float32Array(EC) };
+const es = new Float32Array(EC);
+function entry(c, st, du) { const i = E.n++; E.cx[i] = c[0]; E.cy[i] = c[1]; E.cz[i] = c[2]; E.st[i] = st; E.du[i] = du; return i; }
+function put(p, n, hn, sh, mt, rv, fid) {
+  if (B.n >= CAP) return;
+  const i = B.n++;
+  B.X[i] = p[0]; B.Y[i] = p[1]; B.Z[i] = p[2];
+  B.NX[i] = n[0]; B.NY[i] = n[1]; B.NZ[i] = n[2]; B.HN[i] = hn;
+  B.SH[i] = clamp(sh + (R() - 0.5) * 0.09, 0.03, 1);
+  B.MT[i] = mt; B.RV[i] = rv; B.FID[i] = fid;
+}
+function makeXf(d, roll, t) {
+  const ref = Math.abs(d[1]) > 0.95 ? [1, 0, 0] : [0, 1, 0];
+  const X0 = norm(cross(ref, d)), Z0 = cross(X0, d);
+  const c = Math.cos(roll), s = Math.sin(roll);
+  const X = [X0[0] * c + Z0[0] * s, X0[1] * c + Z0[1] * s, X0[2] * c + Z0[2] * s];
+  const Z = [-X0[0] * s + Z0[0] * c, -X0[1] * s + Z0[1] * c, -X0[2] * s + Z0[2] * c];
+  const rot = (a) => [a[0] * X[0] + a[1] * d[0] + a[2] * Z[0], a[0] * X[1] + a[1] * d[1] + a[2] * Z[1], a[0] * X[2] + a[1] * d[2] + a[2] * Z[2]];
+  return { p: (a) => add(rot(a), t), n: rot };
+}
+// samples a parametric surface fn(u,v)->[x,y,z,shade] into points with numeric normals
+function surface(fn, nu, nv, o) {
+  const e = 0.004, xf = o.xf;
+  for (let i = 0; i < nu; i++) {
+    const u = o.closed ? i / nu : i / Math.max(1, nu - 1);
+    for (let j = 0; j < nv; j++) {
+      const v = j / Math.max(1, nv - 1);
+      const a = fn(u, v), b = fn(u + e, v), c = fn(u, v > 0.98 ? v - e : v + e);
+      let n = cross(sub(b, a), sub(c, a)); const l = len3(n);
+      let hn = 1;
+      if (l < 1e-9) { hn = 0; n = [0, 0, 0]; } else n = mul(n, 1 / l);
+      const p = xf ? xf.p(a) : a;
+      if (xf) n = xf.n(n);
+      put(p, n, hn, a[3], o.mat, typeof o.rv === 'function' ? o.rv(u, v) : o.rv, o.fid);
+    }
+  }
+}
+
+// ---------- parts ----------
+function bladeFn(base, dir0, len, W, bend, pw, cup, sp, shf) {
+  dir0 = norm(dir0);
+  let w = sub([0, -1, 0], mul(dir0, -dir0[1]));
+  if (len3(w) < 1e-3) w = [1, 0, 0];
+  w = norm(w);
+  const side = norm(cross(dir0, w));
+  const ns = Math.max(8, Math.ceil(len / sp) + 1);
+  const pos = [], dr = [];
+  let p = base.slice();
+  for (let i = 0; i < ns; i++) {
+    const s = i / (ns - 1), a = bend * Math.pow(s, pw);
+    const d = add(mul(dir0, Math.cos(a)), mul(w, Math.sin(a)));
+    pos.push(p); dr.push(d);
+    p = add(p, mul(d, len / (ns - 1)));
+  }
+  const fn = (u, v) => {
+    const s = clamp(u, 0, 1), f = s * (ns - 1), i = Math.min(ns - 2, f | 0), k = f - i;
+    const P = lerp3(pos[i], pos[i + 1], k), Dd = lerp3(dr[i], dr[i + 1], k);
+    const t = 2 * v - 1;
+    const wd = W * Math.pow(Math.max(0, Math.sin(Math.PI * Math.pow(s, 0.72))), 0.85);
+    const fi = cross(Dd, side), lift = cup * wd * t * t;
+    return [P[0] + side[0] * t * wd + fi[0] * lift, P[1] + side[1] * t * wd + fi[1] * lift, P[2] + side[2] * t * wd + fi[2] * lift, shf(s, t)];
+  };
+  return { fn, ns, nv: Math.max(5, Math.ceil(2 * W / sp) + 1) };
+}
+
+function addStem(p, t0, du, mt, sp) {
+  const L = len3(sub(p[3], p[0])) * 1.12, n = Math.ceil(L / (sp * 0.8));
+  for (let i = 0; i < n; i++) {
+    const t = i / (n - 1);
+    put(bez3(p, t), [0, 0, 0], 0, 0.5 + R() * 0.25, mt, t0 + t * du, -1);
+  }
+}
+
+function addCup(kind, Rr, col, xf, bloom, du, sp) {
+  const rose = kind === 0, N = rose ? 10 : 13, mt = 2 + col;
+  for (let L = 0; L < N; L++) {
+    const f = L / (N - 1);
+    const a = Rr * (1 - 0.8 * f) + 0.6;
+    const H = Rr * (rose ? 0.55 + 0.55 * f : 0.3 + 0.45 * f);
+    const lobes = rose ? 5 + (L % 2) : 7 + (L % 3), ph = L * 2.399;
+    const flare = (1 - f) * (rose ? 0.3 : 0.45) * Rr, ruf = rose ? 0.1 : 0.23;
+    const fn = (u, v) => {
+      const th = u * TAU;
+      let rho = a * (0.3 + 0.7 * Math.pow(v, 0.65)) + flare * v * v * v;
+      rho *= 1 + ruf * (1 - 0.5 * f) * Math.sin(lobes * th + ph + v * 3) * v;
+      rho *= 1 - 0.55 * f * v * v * v * v;
+      let y = H * v - (1 - f) * 0.2 * Rr * v * v * v * (rose ? 1 : 1.6);
+      y += (rose ? 0.1 : 0.22) * Rr * Math.sin(lobes * th + ph) * v * v * (1 - f * 0.6);
+      const sh = 0.28 + 0.45 * (1 - f * 0.5) * v + (v > 0.9 ? 0.25 : 0) + (L % 2 ? 0.09 : -0.06);
+      return [rho * Math.cos(th), y, rho * Math.sin(th), sh];
+    };
+    const nu = Math.max(14, Math.ceil(TAU * a / sp)), nv = Math.max(5, Math.ceil((H * 1.2 + flare) / sp));
+    const ent = entry(xf.p([0, 0, 0]), bloom + (1 - f) * 0.45 * du, du * 0.55);
+    surface(fn, nu, nv, { xf, mat: mt, fid: ent, rv: E.st[ent] });
+    if (rose && L === N - 1) { // swirl at the heart of the rose
+      const K = Math.ceil(60 / Math.max(0.7, sp * 0.8));
+      for (let k = 0; k < K; k++) {
+        const r = Rr * 0.26 * Math.sqrt(k / K), th = k * 0.62;
+        const p = xf.p([r * Math.cos(th), H * 0.97 + 0.1 * Rr * (1 - r / (Rr * 0.26)), r * Math.sin(th)]);
+        put(p, xf.n([0, 1, 0]), 1, 0.55 + 0.35 * Math.sin(th * 1.5), mt, E.st[ent], ent);
+      }
+    }
+  }
+}
+
+function addLily(Rr, col, xf, bloom, du, sp) {
+  const mt = 2 + col;
+  for (let k = 0; k < 6; k++) {
+    const outer = k % 2 === 0, ph = k * Math.PI / 3, al = outer ? 0.62 : 0.48;
+    const dir0 = [Math.sin(al) * Math.cos(ph), Math.cos(al), Math.sin(al) * Math.sin(ph)];
+    const W = Rr * (outer ? 0.32 : 0.39), L = Rr * (outer ? 1.05 : 0.95);
+    const bl = bladeFn([0, 0, 0], dir0, L, W, outer ? 2.0 : 1.55, 1.6, 0.35, sp,
+      (s, t) => 0.3 + 0.45 * (0.35 + 0.65 * Math.pow(s, 0.8)) + 0.3 * Math.exp(-t * t * 40) * (1 - s * 0.4));
+    const ent = entry(xf.p([0, 0, 0]), bloom + k * 0.07 * du, du * 0.6);
+    surface(bl.fn, bl.ns, bl.nv, { xf, mat: mt, fid: ent, rv: E.st[ent] });
+    // stamen + anther
+    const sph = k * 1.047 + 0.5, m = Math.max(6, Math.ceil(Rr * 0.9 / sp));
+    const ent2 = entry(xf.p([0, 0, 0]), bloom + 0.15 * du, du * 0.7);
+    let end = null;
+    for (let j = 0; j <= m; j++) {
+      const s = j / m;
+      const lp = [Math.cos(sph) * Rr * 0.5 * Math.pow(s, 1.5), Rr * 0.12 + Rr * 0.75 * Math.sin(s * 1.35), Math.sin(sph) * Rr * 0.5 * Math.pow(s, 1.5)];
+      end = lp;
+      put(xf.p(lp), [0, 0, 0], 0, 0.35 + 0.2 * s, 6 + col, E.st[ent2], ent2);
+    }
+    for (let j = 0; j < 10; j++) {
+      const q = [end[0] + (R() - 0.5) * 2.4, end[1] + (R() - 0.5) * 1.6, end[2] + (R() - 0.5) * 2.4];
+      put(xf.p(q), [0, 0, 0], 0, 0.85, 6 + col, E.st[ent2], ent2);
+    }
+  }
+}
+
+function addRibbon(stems, tR, sp) {
+  const ribY = -36, pts = [];
+  let cx = 0, cz = 0;
+  for (const s of stems) {
+    let best = 0, bd = 1e9;
+    for (let k = 0; k <= 200; k++) { const d = Math.abs(bez3(s, k / 200)[1] - ribY); if (d < bd) { bd = d; best = k / 200; } }
+    const p = bez3(s, best); pts.push(p); cx += p[0]; cz += p[2];
+  }
+  cx /= pts.length; cz /= pts.length;
+  let rr = 0; for (const p of pts) rr = Math.max(rr, Math.hypot(p[0] - cx, p[2] - cz));
+  const r = rr + 1.8, turns = 1.7, bw = 8;
+  const wrap = (u, v) => {
+    const th = Math.PI / 2 + (u - 1) * TAU * turns, rad = r + 0.5 * u;
+    return [cx + Math.cos(th) * rad, ribY + (v - 0.5) * bw + (u - 0.5) * 2, cz + Math.sin(th) * rad, 0.45 + 0.45 * Math.sin(Math.PI * v)];
+  };
+  surface(wrap, Math.ceil(TAU * turns * r / sp) + 4, Math.ceil(bw / sp) + 1, { mat: 5, fid: -1, rv: (u) => tR + u * 1.6 });
+  const K = [cx, ribY + 1, cz + r + 0.9], bt = tR + 1.7;
+  const ent = entry(K, bt, 0.9);
+  for (const side of [-1, 1]) {
+    const loop = (u, v) => {
+      const ps = u * TAU;
+      return [K[0] + side * 8.5 * (1 - Math.cos(ps)), K[1] + 6.2 * Math.sin(ps) + side * 1.5 * (1 - Math.cos(ps)), K[2] + 0.8 * (1 - Math.cos(ps)) + (v - 0.5) * 5, 0.5 + 0.4 * Math.sin(Math.PI * v)];
+    };
+    surface(loop, Math.ceil(TAU * 8 / sp), Math.ceil(5 / sp) + 1, { mat: 5, fid: ent, rv: bt, closed: true });
+    const tail = (u, v) => [K[0] + side * (2 + u * 8 + Math.sin(u * 5) * 1.5) + (v - 0.5) * 4.2, K[1] - 2 - u * 30, K[2] + 1.2 + u * u * 5, 0.45 + 0.4 * Math.sin(Math.PI * v)];
+    surface(tail, Math.ceil(32 / sp), Math.ceil(4.2 / sp) + 1, { mat: 5, fid: ent, rv: bt });
+  }
+  for (let k = 0; k <= 16; k++) { // small gold cross hanging from the knot
+    const t = k / 16, c = [K[0], K[1] - 4 - t * 11, K[2] + 3];
+    put(c, [0, 0, 0], 0, 0.85, 7, bt, ent);
+    if (k <= 5) { const x = (k - 2.5) * 1.4; put([K[0] + x, K[1] - 8, K[2] + 3], [0, 0, 0], 0, 0.85, 7, bt, ent); }
+  }
+  for (let i = 0; i < 70; i++) {
+    const n = norm([R() - 0.5, R() - 0.5, R() - 0.5]);
+    put([K[0] + n[0] * 2.8, K[1] + n[1] * 2.4, K[2] + n[2] * 2.2], n, 1, 0.75, 5, bt, ent);
+  }
+  return bt + 0.9;
+}
+
+// selection: sel[type][color] booleans; type 0 rose, 1 peony, 2 lily; color 0 black, 1 blood, 2 white
+function build(sel, sp) {
+  B.n = 0; E.n = 0; R = rng((Math.random() * 1e9) | 0);
+  sp = clamp(sp, 0.9, 2.1);
+  const combos = [];
+  for (let t = 0; t < 3; t++) for (let c = 0; c < 3; c++) if (sel[t][c]) combos.push([t, c]);
+  if (!combos.length) return 0;
+  const N = 15, list = [];
+  for (let i = 0; i < N; i++) list.push(combos[i % combos.length]);
+  for (let i = N - 1; i > 0; i--) { const j = (R() * (i + 1)) | 0; [list[i], list[j]] = [list[j], list[i]]; }
+  const O = [0, -10, 0], thMax = 1.32, rot = R() * TAU, stems = [];
+  const slots = [];
+  for (let i = 0; i < N; i++) {
+    const th = thMax * Math.sqrt((i + 0.5) / N), ph = i * 2.39996 + rot;
+    const dir = [Math.sin(th) * Math.cos(ph), Math.cos(th), Math.sin(th) * Math.sin(ph)];
+    const rad = 58 - 9 * (th / thMax) + (R() - 0.5) * 3;
+    const head = add(O, mul(dir, rad));
+    slots.push({ head, d: norm(add(mul(dir, 0.8), [0, 0.35, 0])) });
+  }
+  // true mix: swap assignments so equal colours / types are never neighbours
+  if (combos.length > 1) {
+    const W = [];
+    for (let i = 0; i < N; i++) { W.push([]); for (let j = 0; j < N; j++) { const dd = len3(sub(slots[i].head, slots[j].head)) || 1; W[i].push(1000 / (dd * dd)); } }
+    const pc = (a, b) => (a[1] === b[1] ? 1 : 0) + (a[0] === b[0] ? 0.6 : 0);
+    const total = () => { let c = 0; for (let i = 0; i < N; i++) for (let j = i + 1; j < N; j++) c += W[i][j] * pc(list[i], list[j]); return c; };
+    let cur = total();
+    for (let it = 0; it < 1500; it++) {
+      const i = (R() * N) | 0, j = (R() * N) | 0;
+      if (i === j || list[i] === list[j]) continue;
+      [list[i], list[j]] = [list[j], list[i]];
+      const nc = total();
+      if (nc <= cur) cur = nc; else [list[i], list[j]] = [list[j], list[i]];
+    }
+  }
+  let lastEnd = 0;
+  const makeStem = (head, d, ts, mt) => {
+    const a = R() * TAU, rd = Math.sqrt(R()) * 3.2;
+    const p0 = [Math.cos(a) * rd, -74, Math.sin(a) * rd];
+    const dist = len3(sub(head, p0));
+    const p = [p0, [p0[0] * 0.6, -48, p0[2] * 0.6], sub(head, mul(d, dist * 0.35)), head];
+    stems.push(p);
+    addStem(p, ts, 2.0, mt, sp);
+  };
+  for (let i = 0; i < N; i++) {
+    const { head, d } = slots[i];
+    const [type, col] = list[i];
+    const ts = i * 0.11 + R() * 0.06, bloom = ts + 1.95;
+    makeStem(head, d, ts, 0);
+    const xf = makeXf(d, R() * TAU, head);
+    const size = [16, 19.5, 21][type] * (0.93 + R() * 0.14), du = [2.2, 2.6, 2.4][type];
+    if (type === 2) addLily(size, col, xf, bloom, du, sp); else addCup(type, size, col, xf, bloom, du, sp);
+    lastEnd = Math.max(lastEnd, bloom + du);
+  }
+  // foliage ring
+  for (let i = 0; i < 11; i++) {
+    const th = 1.4 + R() * 0.25, ph = (i / 11) * TAU + R() * 0.5;
+    const dir = [Math.sin(th) * Math.cos(ph), Math.cos(th), Math.sin(th) * Math.sin(ph)];
+    const head = add(O, mul(dir, 44 + R() * 5)), d = norm(add(dir, [0, 0.25, 0]));
+    const ts = 0.3 + i * 0.15;
+    makeStem(head, d, ts, 1);
+    const bl = bladeFn(head, d, 19 + R() * 7, 5 + R() * 1.5, 1.0 + R() * 0.4, 1.5, 0.25, sp, (s, t) => 0.3 + 0.4 * s + 0.35 * Math.exp(-t * t * 30));
+    const ent = entry(head, ts + 1.95, 1.1);
+    surface(bl.fn, bl.ns, bl.nv, { mat: 1, fid: ent, rv: E.st[ent] });
+  }
+  return addRibbon(stems, lastEnd + 0.3, sp);
+}
+
+// ---------- view / projection state ----------
+const V = { cols: 0, rows: 0, cwD: 8, chD: 16, Wd: 0, Hd: 0, S: 4, cxP: 0, cyP: 0, depth: null, lvl: null, mat: null, yaw: 0.4, pitch: 0.22, T: 0, zoom: 1 };
+function gridFor(Wd, Hd, cols) {
+  V.Wd = Wd; V.Hd = Hd;
+  V.cwD = Math.max(4, Math.round(Wd / cols)); V.chD = V.cwD * 2;
+  V.cols = Math.ceil(Wd / V.cwD); V.rows = Math.ceil(Hd / V.chD);
+  const n = V.cols * V.rows;
+  V.depth = new Float32Array(n); V.lvl = new Uint8Array(n); V.mat = new Uint8Array(n);
+  V.cxP = Wd / 2; V.cyP = Hd * 0.5;
+  V.baseS = Math.min(Hd * 0.84 / 146, Wd * 0.94 / 165);
+  V.S = V.baseS * V.zoom;
+}
+function project() {
+  const { cols, rows, cwD, chD, S, cxP, cyP, depth, lvl, mat, T } = V;
+  const cyw = Math.cos(V.yaw), syw = Math.sin(V.yaw), cp = Math.cos(V.pitch), spp = Math.sin(V.pitch);
+  for (let e = 0; e < E.n; e++) {
+    let p = (T - E.st[e]) / E.du[e]; p = p < 0 ? 0 : p > 1 ? 1 : p;
+    const q = 1 - p; es[e] = 0.04 + 0.96 * (1 - q * q * q);
+  }
+  const { X, Y, Z, NX, NY, NZ, SH, RV, FID, MT, HN } = B, n = B.n;
+  for (let i = 0; i < n; i++) {
+    if (RV[i] > T) continue;
+    let x = X[i], y = Y[i], z = Z[i];
+    const f = FID[i];
+    if (f >= 0) { const s = es[f]; x = E.cx[f] + (x - E.cx[f]) * s; y = E.cy[f] + (y - E.cy[f]) * s; z = E.cz[f] + (z - E.cz[f]) * s; }
+    const rx = x * cyw + z * syw, rz = -x * syw + z * cyw, yy = y - YC;
+    const ry = yy * cp - rz * spp, rz2 = yy * spp + rz * cp;
+    const dd = D - rz2; if (dd < 30) continue;
+    const k = S * D / dd, px = cxP + rx * k, py = cyP - ry * k;
+    if (px < 0 || py < 0) continue;
+    const col = (px / cwD) | 0, row = (py / chD) | 0;
+    if (col >= cols || row >= rows) continue;
+    const idx = row * cols + col;
+    if (rz2 <= depth[idx]) continue;
+    depth[idx] = rz2;
+    const m = MT[i];
+    let v = SH[i];
+    if (HN[i]) {
+      const nx = NX[i], ny = NY[i], nz = NZ[i];
+      const rnx = nx * cyw + nz * syw, nz0 = -nx * syw + nz * cyw;
+      const rny = ny * cp - nz0 * spp, rnz = ny * spp + nz0 * cp;
+      const diff = Math.abs(rnx * LX + rny * LY + rnz * LZ), a = 1 - Math.abs(rnz);
+      v = v * (0.34 + 0.66 * diff) + a * a * MATS[m].rim * 0.7;
+    }
+    v = Math.pow(v * MATS[m].g * (0.72 + 0.28 * clamp((rz2 + 55) / 110, 0, 1)), 0.9);
+    lvl[idx] = 1 + ((v < 0 ? 0 : v > 0.999 ? 0.999 : v) * NL | 0);
+    mat[idx] = m;
+  }
+}
+
+// ---------- dust & falling petals ----------
+let dust = [];
+function initDust() {
+  const cnt = Math.round(V.cols * V.rows / 70);
+  dust = [];
+  for (let i = 0; i < cnt; i++) {
+    const petal = Math.random() < 0.28;
+    dust.push({
+      x: Math.random() * V.cols, y: Math.random() * V.rows, ph: Math.random() * TAU,
+      vy: petal ? 1.1 + Math.random() * 1.4 : -(0.3 + Math.random() * 0.9),
+      m: petal ? (Math.random() < 0.8 ? 3 : 9) : 9, l: petal ? 3 + (Math.random() * 3 | 0) : 3 + (Math.random() * 5 | 0),
+    });
+  }
+}
+function stepDust(dt, t) {
+  const { cols, rows, depth, lvl, mat } = V;
+  for (const d of dust) {
+    d.y += d.vy * dt; d.x += Math.sin(t * 0.6 + d.ph) * 2.2 * dt;
+    if (d.y < 0) d.y += rows; else if (d.y >= rows) d.y -= rows;
+    if (d.x < 0) d.x += cols; else if (d.x >= cols) d.x -= cols;
+    const idx = (d.y | 0) * cols + (d.x | 0);
+    depth[idx] = -1e9; lvl[idx] = d.l; mat[idx] = d.m;
+  }
+}
+
+// ---------- DOM ----------
+function initDOM() {
+  const $ = (id) => document.getElementById(id);
+  const view = $('view');
+  const vctx = view.getContext('2d');
+  const atlas = document.createElement('canvas'), actx = atlas.getContext('2d');
+  const gate = $('gate'), menu = $('menu'), back = $('back'), goBtn = $('go');
+  let state = 'gate', dpr = 1, spacing = 1.4;
+  const sel = [[false, false, false], [false, false, false], [false, false, false]];
+
+  function mixc(a, b, t) {
+    const A = parseInt(a.slice(1), 16), Bc = parseInt(b.slice(1), 16);
+    const ch = (s) => Math.round(((A >> s) & 255) * (1 - t) + ((Bc >> s) & 255) * t);
+    return `rgb(${ch(16)},${ch(8)},${ch(0)})`;
+  }
+  function buildAtlas() {
+    const { cwD, chD } = V;
+    atlas.width = cwD * (NL + 1); atlas.height = chD * MATS.length;
+    actx.clearRect(0, 0, atlas.width, atlas.height);
+    actx.font = `bold ${Math.round(chD * 0.74)}px ui-monospace, "Cascadia Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace`;
+    actx.textAlign = 'center'; actx.textBaseline = 'middle';
+    MATS.forEach((m, mi) => {
+      for (let l = 1; l <= NL; l++) {
+        const t = l / NL;
+        actx.fillStyle = t < 0.5 ? mixc(m.lo, m.mid, t * 2) : mixc(m.mid, m.hi, (t - 0.5) * 2);
+        actx.fillText(m.ramp[l], l * cwD + cwD / 2, mi * chD + chD / 2 + chD * 0.04);
+      }
+    });
+  }
+  function layout() {
+    dpr = Math.min(2, window.devicePixelRatio || 1);
+    const w = innerWidth, h = innerHeight;
+    gridFor(Math.round(w * dpr), Math.round(h * dpr), w < 520 ? 64 : w < 900 ? 110 : 170);
+    view.width = V.Wd; view.height = V.Hd;
+    buildAtlas(); initDust();
+  }
+  addEventListener('resize', layout);
+  layout();
+
+  // frame loop
+  let last = performance.now(), t0 = performance.now(), endT = 0, vel = 0, dragging = false, fr = 0;
+  function frame(now) {
+    requestAnimationFrame(frame);
+    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    if (state === 'bouquet') {
+      V.T = (now - t0) / 1000;
+      if (!dragging) { V.yaw += (vel + 0.2 * clamp((V.T - 1.5) / 2, 0, 1)) * dt; vel *= Math.pow(0.04, dt); }
+      if (V.T > endT + 3 && !back.classList.contains('on')) back.classList.add('on');
+    }
+    V.depth.fill(-1e9); V.lvl.fill(0);
+    stepDust(dt, now / 1000);
+    if (B.n) project();
+    const { cols, rows, cwD, chD, lvl, mat } = V;
+    vctx.clearRect(0, 0, V.Wd, V.Hd);
+    for (let r = 0, idx = 0; r < rows; r++) {
+      const y = r * chD;
+      for (let c = 0; c < cols; c++, idx++) {
+        const l = lvl[idx];
+        if (l) vctx.drawImage(atlas, l * cwD, mat[idx] * chD, cwD, chD, c * cwD, y, cwD, chD);
+      }
+    }
+  }
+  requestAnimationFrame(frame);
+
+  // input: drag to rotate, wheel / pinch to zoom
+  const ptrs = new Map(); let pd = 0;
+  view.addEventListener('pointerdown', (e) => { if (state !== 'bouquet') return; view.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, [e.clientX, e.clientY]); dragging = true; vel = 0; if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; pd = Math.hypot(a[0] - b[0], a[1] - b[1]); } });
+  view.addEventListener('pointermove', (e) => {
+    const p = ptrs.get(e.pointerId); if (!p) return;
+    const dx = e.clientX - p[0], dy = e.clientY - p[1]; p[0] = e.clientX; p[1] = e.clientY;
+    if (ptrs.size === 2) {
+      const [a, b] = [...ptrs.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+      if (pd) zoomBy(d / pd); pd = d; return;
+    }
+    V.yaw += dx * 0.009; V.pitch = clamp(V.pitch + dy * 0.005, -0.35, 0.85);
+    vel = vel * 0.6 + dx * 0.5 * 0.4;
+  });
+  const up = (e) => { ptrs.delete(e.pointerId); if (!ptrs.size) dragging = false; pd = 0; };
+  view.addEventListener('pointerup', up); view.addEventListener('pointercancel', up);
+  const zoomBy = (k) => { V.zoom = clamp(V.zoom * k, 0.6, 1.8); V.S = V.baseS * V.zoom; };
+  view.addEventListener('wheel', (e) => { if (state === 'bouquet') { e.preventDefault(); zoomBy(Math.exp(-e.deltaY * 0.001)); } }, { passive: false });
+
+  // gate
+  const code = [0, 0, 0, 0]; let cur = 0;
+  const cells = $('cells');
+  const digs = [];
+  for (let i = 0; i < 4; i++) {
+    if (i === 2) { const dot = document.createElement('pre'); dot.className = 'dot'; dot.textContent = '\n .\n'; cells.appendChild(dot); }
+    const c = document.createElement('div'); c.className = 'cell';
+    c.innerHTML = '<button class="tri" aria-label="+">▲</button><pre class="box"></pre><button class="tri" aria-label="-">▼</button>';
+    const [u, , d] = c.children;
+    u.onclick = () => bump(i, 1); d.onclick = () => bump(i, -1);
+    c.children[1].onclick = () => { cur = i; paint(); };
+    cells.appendChild(c); digs.push(c.children[1]);
+  }
+  function paint() { digs.forEach((p, i) => { p.textContent = `╔═══╗\n║ ${code[i]} ║\n╚═══╝`; p.classList.toggle('cur', i === cur); }); }
+  function bump(i, d) { code[i] = (code[i] + d + 10) % 10; cur = i; paint(); }
+  function submit() {
+    if (code.join('') === '0511') { setState('menu'); return; }
+    const box = $('gbox'); box.classList.remove('shake'); void box.offsetWidth; box.classList.add('shake');
+    $('err').textContent = 'неверно'; setTimeout(() => ($('err').textContent = ''), 1600);
+  }
+  $('enter').onclick = submit;
+  addEventListener('keydown', (e) => {
+    if (state !== 'gate') return;
+    if (/^\d$/.test(e.key)) { code[cur] = +e.key; if (cur < 3) cur++; else { paint(); submit(); return; } paint(); }
+    else if (e.key === 'Backspace') { cur = Math.max(0, cur - (code[cur] === 0 ? 1 : 0)); code[cur] = 0; paint(); }
+    else if (e.key === 'ArrowUp') bump(cur, 1); else if (e.key === 'ArrowDown') bump(cur, -1);
+    else if (e.key === 'ArrowLeft') { cur = Math.max(0, cur - 1); paint(); } else if (e.key === 'ArrowRight') { cur = Math.min(3, cur + 1); paint(); }
+    else if (e.key === 'Enter') submit();
+  });
+  paint();
+
+  // menu
+  const TYPES = ['розы', 'пионы', 'лилии'], COLS = ['чёрные', 'бордовые', 'белые'];
+  const rowsEl = $('rows');
+  TYPES.forEach((tn, t) => {
+    const row = document.createElement('div'); row.className = 'row';
+    row.innerHTML = `<div class="tn">${tn}</div>`;
+    COLS.forEach((cn, c) => {
+      const b = document.createElement('button'); b.className = 'tog c' + c; b.dataset.on = '0';
+      const draw = () => { b.textContent = (sel[t][c] ? '† ' : '· ') + cn; b.classList.toggle('sel', sel[t][c]); };
+      b.onclick = () => { sel[t][c] = !sel[t][c]; draw(); goBtn.disabled = !sel.flat().some(Boolean); };
+      draw(); row.appendChild(b);
+    });
+    rowsEl.appendChild(row);
+  });
+  goBtn.onclick = () => {
+    spacing = (V.cwD / V.baseS) * 0.8;
+    const ok = build(sel, spacing);
+    if (!ok) return;
+    endT = ok; t0 = performance.now(); V.T = 0; V.yaw = 0.4; V.pitch = 0.22; vel = 0; V.zoom = 1; V.S = V.baseS;
+    setState('bouquet');
+  };
+  back.onclick = () => { back.classList.remove('on'); B.n = 0; E.n = 0; setState('menu'); };
+  function setState(s) {
+    state = s;
+    gate.classList.toggle('on', s === 'gate'); menu.classList.toggle('on', s === 'menu');
+    if (s !== 'bouquet') back.classList.remove('on');
+    view.style.cursor = s === 'bouquet' ? 'grab' : 'default';
+  }
+  setState('gate');
+}
+
+if (typeof document !== 'undefined') initDOM();
+if (typeof module !== 'undefined') module.exports = { build, project, gridFor, V, B, E, MATS, NL };
+})();
+
+</script>
+</body>
+</html>
