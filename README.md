@@ -46,5 +46,4 @@
 - Процедурная геометрия
 - 3D-проекция в ASCII
 
-## 💀 Dead Flowers
-<div align="center">
+## <div align="center">💀 Dead Flowers
